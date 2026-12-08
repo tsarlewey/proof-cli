@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -871,6 +872,144 @@ var bizListCostCentersCmd = &cobra.Command{
 	},
 }
 
+// Business Screen Commands
+var bizScreensCmd = &cobra.Command{
+	Use:   "screens",
+	Short: "Business risk screen operations",
+	Long:  `Commands for running and reading risk screens on a person (requires the Screen API to be enabled for your organization)`,
+}
+
+// buildScreenBody assembles the create-screen request body from flags.
+// ponytail: a map, because the generated ScreenParams nests anonymous structs
+// that can't be built without restating their types; TestBuildScreenBody
+// round-trips it through business.ScreenParams to catch spec drift.
+func buildScreenBody(cmd *cobra.Command) map[string]any {
+	set := func(m map[string]any, key, flag string) {
+		if v, _ := cmd.Flags().GetString(flag); v != "" {
+			m[key] = v
+		}
+	}
+
+	identity := map[string]any{}
+	set(identity, "email", "email")
+	set(identity, "first_name", "first-name")
+	set(identity, "last_name", "last-name")
+	set(identity, "phone_number", "phone-number")
+	set(identity, "ip_address", "ip-address")
+	set(identity, "ssn_last_4", "ssn-last4")
+	dob, _ := cmd.Flags().GetString("dob")
+	if parseDateFlag("dob", dob, "2006-01-02") != nil {
+		identity["dob"] = dob
+	}
+
+	address := map[string]any{}
+	set(address, "line1", "address-line1")
+	set(address, "line2", "address-line2")
+	set(address, "city", "address-city")
+	set(address, "state", "address-state")
+	set(address, "postal", "address-postal")
+	if len(address) > 0 {
+		identity["address"] = address
+	}
+
+	body := map[string]any{"identity": identity}
+	set(body, "external_id", "external-id")
+
+	// The interstitial object switches the screen to interstitial mode, so it
+	// is only sent when a redirect URL was given.
+	interstitial := map[string]any{}
+	set(interstitial, "redirect_url", "redirect-url")
+	set(interstitial, "client_id", "client-id")
+	if len(interstitial) > 0 {
+		if interstitial["redirect_url"] == nil {
+			fmt.Fprintln(os.Stderr, "Error: --client-id requires --redirect-url")
+			os.Exit(1)
+		}
+		body["interstitial"] = interstitial
+	}
+	return body
+}
+
+var bizCreateScreenCmd = &cobra.Command{
+	Use:   "create",
+	Short: "Run a risk screen on a person",
+	Long: `Run a risk screen on one person and return the result.
+
+Pass --redirect-url to run in interstitial mode instead: the response has status
+requires_action and a next_action.url to send the person to; poll
+"business screens get <id>" for the verdict once they finish.
+
+Pass --idempotency-key to make retries safe.`,
+	PreRun: initializeForAPICall,
+	Run: func(cmd *cobra.Command, args []string) {
+		body, err := json.Marshal(buildScreenBody(cmd))
+		utils.HandleError(err, "building screen request")
+
+		idempotencyKey, _ := cmd.Flags().GetString("idempotency-key")
+		params := &business.CreateScreenParams{IdempotencyKey: utils.PtrIfNotEmpty(idempotencyKey)}
+
+		client := getBusinessClient()
+		resp, err := client.CreateScreenWithBodyWithResponse(context.Background(), params, "application/json", bytes.NewReader(body))
+		utils.HandleError(err, "creating screen")
+		checkAPIStatus(resp.StatusCode(), resp.Body, "creating screen")
+
+		PrintResponse(resp.Body)
+	},
+}
+
+var bizGetScreenCmd = &cobra.Command{
+	Use:    "get <screen-id>",
+	Short:  "Get a risk screen",
+	Long:   `Retrieve a risk screen by ID, including its status and risk verdict`,
+	Args:   cobra.ExactArgs(1),
+	PreRun: initializeForAPICall,
+	Run: func(cmd *cobra.Command, args []string) {
+		client := getBusinessClient()
+		resp, err := client.GetScreenWithResponse(context.Background(), args[0])
+		utils.HandleError(err, "getting screen")
+		checkAPIStatus(resp.StatusCode(), resp.Body, "getting screen")
+
+		PrintResponse(resp.Body)
+	},
+}
+
+var bizListScreensCmd = &cobra.Command{
+	Use:    "list",
+	Short:  "List risk screens",
+	Long:   `List your organization's risk screens, newest first, with cursor pagination`,
+	PreRun: initializeForAPICall,
+	Run: func(cmd *cobra.Command, args []string) {
+		externalID, _ := cmd.Flags().GetString("external-id")
+		createdAfter, _ := cmd.Flags().GetString("created-after")
+		createdBefore, _ := cmd.Flags().GetString("created-before")
+		limit, _ := cmd.Flags().GetInt("limit")
+		cursor, _ := cmd.Flags().GetString("cursor")
+
+		params := &business.ListScreensParams{
+			ExternalId:    utils.PtrIfNotEmpty(externalID),
+			CreatedAfter:  utils.PtrIfNotEmpty(createdAfter),
+			CreatedBefore: utils.PtrIfNotEmpty(createdBefore),
+			Cursor:        utils.PtrIfNotEmpty(cursor),
+		}
+		if s := enumFlag(cmd, "status", "processing", "requires_action", "completed", "abandoned", "failed"); s != nil {
+			params.Status = utils.Ptr(business.ListScreensParamsStatus(*s))
+		}
+		if r := enumFlag(cmd, "risk-level", "low", "medium", "high", "inconclusive"); r != nil {
+			params.RiskLevel = utils.Ptr(business.ListScreensParamsRiskLevel(*r))
+		}
+		if limit > 0 {
+			params.Limit = utils.Ptr(limit)
+		}
+
+		client := getBusinessClient()
+		resp, err := client.ListScreensWithResponse(context.Background(), params)
+		utils.HandleError(err, "listing screens")
+		checkAPIStatus(resp.StatusCode(), resp.Body, "listing screens")
+
+		PrintResponse(resp.Body)
+	},
+}
+
 // Business Referrals Commands
 var bizReferralsCmd = &cobra.Command{
 	Use:   "referrals",
@@ -1055,6 +1194,24 @@ func init() {
 	bizCostCentersCmd.AddCommand(bizListCostCentersCmd)
 	bizListCostCentersCmd.Flags().Int("limit", 0, "How many results to return (default: 10, max: 1000)")
 	bizListCostCentersCmd.Flags().Int("offset", 0, "Number of results to skip for pagination")
+
+	businessCmd.AddCommand(bizScreensCmd)
+	bizScreensCmd.AddCommand(bizCreateScreenCmd)
+	bizScreensCmd.AddCommand(bizGetScreenCmd)
+	bizScreensCmd.AddCommand(bizListScreensCmd)
+	registerScreenFlags(bizCreateScreenCmd)
+	bizCreateScreenCmd.Flags().String("idempotency-key", "", "Key that makes retries safe: reusing it returns the original screen (1-255 characters)")
+	bizCreateScreenCmd.MarkFlagRequired("external-id")
+	bizCreateScreenCmd.MarkFlagRequired("email")
+	bizCreateScreenCmd.MarkFlagRequired("first-name")
+	bizCreateScreenCmd.MarkFlagRequired("last-name")
+	bizListScreensCmd.Flags().String("status", "", "Filter by status: processing, requires_action, completed, abandoned, failed")
+	bizListScreensCmd.Flags().String("risk-level", "", "Filter by risk level: low, medium, high, inconclusive")
+	bizListScreensCmd.Flags().String("external-id", "", "Filter by your identifier (exact match)")
+	bizListScreensCmd.Flags().String("created-after", "", "ISO-8601 timestamp, inclusive")
+	bizListScreensCmd.Flags().String("created-before", "", "ISO-8601 timestamp, inclusive")
+	bizListScreensCmd.Flags().Int("limit", 0, "Page size, 1-100 (default: 25)")
+	bizListScreensCmd.Flags().String("cursor", "", "The meta.next_cursor from a previous response")
 
 	// Referral subcommands
 	bizReferralsCmd.AddCommand(bizCreateReferralCmd)
@@ -1393,4 +1550,25 @@ func parseRecipientDetailsConfig(cmd *cobra.Command) []business.RecipientDetails
 		})
 	}
 	return configs
+}
+
+// registerScreenFlags declares the create-screen body flags. Split out so
+// tests can build the same flags without going through the root command.
+func registerScreenFlags(cmd *cobra.Command) {
+	f := cmd.Flags()
+	f.String("external-id", "", "Your identifier for this screen, returned on every read - required")
+	f.String("email", "", "Person's email address - required")
+	f.String("first-name", "", "Person's first name - required")
+	f.String("last-name", "", "Person's last name - required")
+	f.String("dob", "", "Date of birth (YYYY-MM-DD)")
+	f.String("phone-number", "", "Phone number (E.164 recommended)")
+	f.String("ip-address", "", "Person's IP address")
+	f.String("ssn-last4", "", "Last four digits of the SSN")
+	f.String("address-line1", "", "Street address (US only)")
+	f.String("address-line2", "", "Street address line 2")
+	f.String("address-city", "", "City")
+	f.String("address-state", "", "State")
+	f.String("address-postal", "", "Postal code")
+	f.String("redirect-url", "", "https URL to send the person to after the hosted step; runs the screen in interstitial mode")
+	f.String("client-id", "", "OAuth application whose redirect URIs constrain --redirect-url")
 }

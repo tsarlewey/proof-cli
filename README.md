@@ -277,6 +277,26 @@ proof business cost-centers list
 proof business transactions create --email a@b.com --cost-center-id <id>
 ```
 
+#### Risk Screens
+
+Requires the Screen API to be enabled for your organization.
+
+```bash
+# Screen a person and get the verdict in the response
+proof business screens create --external-id user-42 \
+  --email a@b.com --first-name Ada --last-name Lovelace \
+  --idempotency-key "$(uuidgen)"
+
+# Interstitial mode: send the person to next_action.url, then poll
+proof business screens create --external-id user-42 \
+  --email a@b.com --first-name Ada --last-name Lovelace \
+  --redirect-url https://example.com/done
+proof business screens get <screen-id>
+
+# List, newest first (cursor pagination via meta.next_cursor)
+proof business screens list --status completed --risk-level high
+```
+
 #### Referrals
 
 ```bash

@@ -344,6 +344,7 @@ var reUploadDocumentCmd = &cobra.Command{
 		body := realestate.AddMortgageDocumentJSONRequestBody{
 			Resource: utils.Ptr(documentBase64),
 			Filename: utils.PtrIfNotEmpty(filename),
+			Vaulted:  boolFlagIfSet(cmd, "vaulted"),
 		}
 
 		// Make API call using SDK
@@ -511,6 +512,7 @@ func init() {
 	reGetDocumentCmd.Flags().String("encoding", "", "Encoding format (base64 or uri)")
 
 	reUploadDocumentCmd.Flags().String("filename", "", "Document filename")
+	reUploadDocumentCmd.Flags().Bool("vaulted", false, "Store the authoritative copy in the account eVault on completion")
 
 	// Add flags for webhooks
 	reListWebhooksCmd.Flags().Int("limit", 0, "Limit number of results")

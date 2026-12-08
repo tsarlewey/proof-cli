@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -202,4 +203,58 @@ func TestParseRecipientDetailsConfig(t *testing.T) {
 	body := buildForFlags(t, "--recipient-details-config", "name=hidden")
 	require.Len(t, *body.RecipientDetailsConfig, 1)
 	assert.Equal(t, business.RecipientDetailsConfigDisplay("hidden"), *(*body.RecipientDetailsConfig)[0].Display)
+}
+
+func screenBodyForFlags(t *testing.T, args ...string) map[string]any {
+	t.Helper()
+	cmd := &cobra.Command{Use: "screen", Run: func(*cobra.Command, []string) {}}
+	registerScreenFlags(cmd)
+	cmd.SetArgs(args)
+	require.NoError(t, cmd.Execute())
+	return buildScreenBody(cmd)
+}
+
+// The screen body is a hand-built map, so decode it strictly into the
+// generated struct: a key the spec doesn't know fails here.
+func TestBuildScreenBody(t *testing.T) {
+	raw, err := json.Marshal(screenBodyForFlags(t,
+		"--external-id", "ext-1", "--email", "a@b.com", "--first-name", "Ada", "--last-name", "Lovelace",
+		"--dob", "1990-12-10", "--phone-number", "+15555550123", "--ip-address", "203.0.113.7", "--ssn-last4", "1234",
+		"--address-line1", "1 Main St", "--address-line2", "Apt 2", "--address-city", "Boston",
+		"--address-state", "MA", "--address-postal", "02110",
+		"--redirect-url", "https://example.com/done", "--client-id", "app-1",
+	))
+	require.NoError(t, err)
+
+	var body business.ScreenParams
+	dec := json.NewDecoder(bytes.NewReader(raw))
+	dec.DisallowUnknownFields()
+	require.NoError(t, dec.Decode(&body))
+
+	assert.Equal(t, "ext-1", body.ExternalId)
+	assert.Equal(t, "a@b.com", body.Identity.Email)
+	assert.Equal(t, "Ada", body.Identity.FirstName)
+	assert.Equal(t, "Lovelace", body.Identity.LastName)
+	assert.Equal(t, "1990-12-10", body.Identity.Dob.String())
+	assert.Equal(t, "+15555550123", *body.Identity.PhoneNumber)
+	assert.Equal(t, "203.0.113.7", *body.Identity.IpAddress)
+	assert.Equal(t, "1234", *body.Identity.SsnLast4)
+	require.NotNil(t, body.Identity.Address)
+	assert.Equal(t, "1 Main St", *body.Identity.Address.Line1)
+	assert.Equal(t, "Apt 2", *body.Identity.Address.Line2)
+	assert.Equal(t, "Boston", *body.Identity.Address.City)
+	assert.Equal(t, "MA", *body.Identity.Address.State)
+	assert.Equal(t, "02110", *body.Identity.Address.Postal)
+	require.NotNil(t, body.Interstitial)
+	assert.Equal(t, "https://example.com/done", body.Interstitial.RedirectUrl)
+	assert.Equal(t, "app-1", *body.Interstitial.ClientId)
+}
+
+// Sending an interstitial object switches the screen's mode, so it and the
+// other optional objects must be absent unless asked for.
+func TestBuildScreenBody_OmitsUnsetObjects(t *testing.T) {
+	body := screenBodyForFlags(t, "--external-id", "ext-1", "--email", "a@b.com", "--first-name", "Ada", "--last-name", "Lovelace")
+
+	assert.NotContains(t, body, "interstitial")
+	assert.Equal(t, map[string]any{"email": "a@b.com", "first_name": "Ada", "last_name": "Lovelace"}, body["identity"])
 }

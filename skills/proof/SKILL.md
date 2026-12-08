@@ -60,6 +60,7 @@ proof business transactions get <transaction-id> | jq .status
 | Add, get, delete documents | `proof business documents add\|get\|delete` (`--template-id` applies a specific template) |
 | Templates | `proof business templates list`, `proof real-estate templates list` |
 | Notaries for a transaction | `proof business transactions eligible-notaries <id>` |
+| Risk-screen a person | `proof business screens create\|get\|list` (`--redirect-url` for the hosted interstitial flow; `--idempotency-key` for safe retries) |
 | Webhooks (status callbacks) | `proof business webhooks list\|create\|subscriptions\|events <id>` |
 | Mortgage / real-estate closings | `proof real-estate transactions list\|get\|create\|place-order\|cancel` |
 | User provisioning (SCIM) | `proof scim users list\|get\|create\|patch\|delete <org-id> ...` |
